@@ -39,6 +39,28 @@ assert.equal(m5.command, 'sync');
 const m6 = matchTrigger('/status@other_bot', 'muse_res_bot', aliases);
 assert.equal(m6.matched, false);
 
+// 2.5 免 @ 连续对话与直接回复校验
+const r1 = matchTrigger('继续刚才的话题', 'muse_res_bot', aliases, { isReplyToSelf: true });
+assert.equal(r1.matched, true);
+assert.equal(r1.stickyAction, 'activate');
+
+const r2 = matchTrigger('再补充两条', 'muse_res_bot', aliases, { stickyActive: true });
+assert.equal(r2.matched, true);
+assert.equal(r2.stickyAction, 'activate');
+
+const r3 = matchTrigger('@玛奇玛 换你来写', 'muse_res_bot', aliases, { stickyActive: true });
+assert.equal(r3.matched, false);
+assert.equal(r3.stickyAction, 'clear');
+
+const r4 = matchTrigger('同意这个改法', 'muse_res_bot', aliases, { isReplyToOther: true, stickyActive: true });
+assert.equal(r4.matched, false);
+assert.equal(r4.stickyAction, 'clear');
+
+const r5 = matchTrigger('/stop', 'muse_res_bot', aliases, { stickyActive: true });
+assert.equal(r5.matched, true);
+assert.equal(r5.command, 'stop');
+assert.equal(r5.stickyAction, 'clear');
+
 // 3. 长消息分段切分校验
 const longText = `${'甲'.repeat(2500)}\n${'乙'.repeat(2500)}`;
 const chunks = splitTelegramMessage(longText, 3000);

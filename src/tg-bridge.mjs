@@ -21,6 +21,7 @@ const ALLOWED_USER_IDS = parseAliases(process.env.TG_ALLOWED_USERS || '');
 const EXEC_CMD = process.env.MUSE_EXEC_CMD || '';
 const INBOX_PATH = process.env.MUSE_INBOX_PATH || path.join(process.cwd(), 'inbox.jsonl');
 const HUB_DIR = process.env.MUSE_HUB_DIR || path.join(process.env.HOME || process.env.USERPROFILE || '.', 'muse-team-hub');
+const STICKY_MS = Math.max(0, Number(process.env.MUSE_STICKY_MINUTES || 10)) * 60 * 1000;
 const DISCOVER_MODE = process.argv.includes('--discover');
 
 if (!BOT_TOKEN) {
@@ -125,6 +126,7 @@ async function main() {
   }
 
   let offset = 0;
+  let stickyUntil = 0;
   while (true) {
     try {
       const updates = await tgCall('getUpdates', {
@@ -147,19 +149,37 @@ async function main() {
           continue;
         }
 
-        const matched = matchTrigger(msg.text, me.username, ALIASES);
+        const replyFromId = msg.reply_to_message?.from?.id;
+        const isReplyToSelf = Boolean(replyFromId && replyFromId === me.id);
+        const isReplyToOther = Boolean(replyFromId && replyFromId !== me.id && msg.reply_to_message?.from?.is_bot);
+        const stickyActive = STICKY_MS > 0 && Date.now() < stickyUntil;
+
+        const matched = matchTrigger(msg.text, me.username, ALIASES, {
+          isReplyToSelf,
+          isReplyToOther,
+          stickyActive
+        });
+
+        if (matched.stickyAction === 'activate' && STICKY_MS > 0) {
+          stickyUntil = Date.now() + STICKY_MS;
+        } else if (matched.stickyAction === 'clear') {
+          stickyUntil = 0;
+        }
+
         if (!matched.matched) continue;
 
         if (matched.command === 'status') {
           await replyText(
             msg.chat.id,
-            `[${DISPLAY_NAME}] 在线待命 | 角色: ${ROLE_NAME} | 触发别名: ${ALIASES.join(', ')}`,
+            `[${DISPLAY_NAME}] 在线待命 | 别名: ${ALIASES.join(', ')} | 连续对话: ${Date.now() < stickyUntil ? '已锁定' : '未锁定'}`,
             msg.message_id
           );
+        } else if (matched.command === 'stop') {
+          await replyText(msg.chat.id, `[${DISPLAY_NAME}] 已退出连续对话锁定。`, msg.message_id);
         } else if (matched.command === 'help') {
           await replyText(
             msg.chat.id,
-            `[${DISPLAY_NAME}] 群聊指令：\n1. @${me.username} 或 @${ALIASES[0]} 加任务内容：派活给我\n2. @所有人 加内容：全员响应\n3. /status：查看在线账号\n4. /sync：全员同步最新 Skill`,
+            `[${DISPLAY_NAME}] 群聊用法：\n1. 开头 @${ALIASES[0]} 一次或直接回复我的消息，接下来 10 分钟不用再 @\n2. @别人 或回复别人的消息时，我会自动安静不抢话\n3. @所有人：全员响应；/stop：退出连续对话；/status：在线报到；/sync：同步最新 Skill`,
             msg.message_id
           );
         } else if (matched.command === 'sync') {
