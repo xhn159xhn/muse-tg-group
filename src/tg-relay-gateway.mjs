@@ -229,7 +229,7 @@ async function startGateway() {
         continue;
       }
       try {
-        const res = await fetch(`${RELAY_URL}/api/task/${encodeURIComponent(taskId)}`, {
+        const res = await fetch(`${RELAY_URL}/api/tasks/${encodeURIComponent(taskId)}`, {
           headers: { Authorization: `Bearer ${RELAY_SECRET}` }
         });
         if (!res.ok) continue;
