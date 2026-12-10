@@ -9,6 +9,7 @@ import {
   splitTelegramMessage
 } from '../src/router.mjs';
 import { popHubDispatches, popRelayTasks, popUnreadMessages } from '../src/tg-inbox.mjs';
+import { parseBotEntriesFromEnv } from '../src/tg-relay-gateway.mjs';
 
 // 1. 白名单安全校验
 const msg = { chat: { id: -100123456 }, from: { id: 999888 }, text: '@调研 查一下' };
@@ -134,5 +135,21 @@ assert.equal(rPop1[0].from, 'leisai');
 const rPop2 = await popRelayTasks(relayCfg, tmpSeen, mockFetch);
 assert.equal(rPop2.length, 0);
 fs.rmSync(tmpSeen, { force: true });
+
+// 7. 校验本机免密钥网关从 .env.local 解析多机器人清单
+const parsedBots = parseBotEntriesFromEnv({
+  BOT_01_USERNAME: 'leisai_01_bot',
+  BOT_01_NAME: '蕾赛',
+  BOT_01_ALIASES: '蕾赛',
+  BOT_01_TOKEN: '111:AAA',
+  BOT_03_USERNAME: 'pawa_03_bot',
+  BOT_03_NAME: '帕瓦',
+  BOT_03_ALIASES: '帕瓦,pawa,power',
+  BOT_03_TOKEN: '333:CCC'
+});
+assert.equal(parsedBots.length, 2);
+assert.equal(parsedBots[1].agentId, 'pawa');
+assert.equal(parsedBots[1].displayName, '帕瓦');
+assert.deepEqual(parsedBots[1].aliases, ['帕瓦', 'pawa', 'power']);
 
 console.log('TG_BRIDGE_ALL_CHECKS_PASSED');

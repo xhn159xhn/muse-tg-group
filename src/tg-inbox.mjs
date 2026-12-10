@@ -44,7 +44,7 @@ export function loadRelaySettings(extraPaths = []) {
     Object.assign(merged, parseEnvFile(file));
   }
   const pick = (key, fallback = '') => (process.env[key] || '').trim() || String(merged[key] || fallback).trim();
-  const aliasMap = { 蕾赛: 'leisai', 玛奇玛: 'mkm', 反重力: 'antigravity', agy: 'antigravity' };
+  const aliasMap = { 蕾赛: 'leisai', 玛奇玛: 'mkm', 帕瓦: 'pawa', power: 'pawa', 反重力: 'antigravity', agy: 'antigravity' };
   const rawId = (pick('RELAY_AGENT_ID') || pick('MUSE_AGENT_ID') || AGENT_ID).toLowerCase();
   return {
     relayUrl: pick('RELAY_URL').replace(/\/+$/, ''),
