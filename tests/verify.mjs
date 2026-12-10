@@ -8,7 +8,7 @@ import {
   parseAliases,
   splitTelegramMessage
 } from '../src/router.mjs';
-import { popUnreadMessages } from '../src/tg-inbox.mjs';
+import { popHubDispatches, popUnreadMessages } from '../src/tg-inbox.mjs';
 
 // 1. 白名单安全校验
 const msg = { chat: { id: -100123456 }, from: { id: 999888 }, text: '@调研 查一下' };
@@ -91,5 +91,27 @@ assert.equal(thirdPop.length, 1);
 assert.equal(thirdPop[0].task, '第三条');
 fs.rmSync(tmpInbox, { force: true });
 fs.rmSync(tmpOffset, { force: true });
+
+// 5. 校验共享仓库跨机器人传话筒队列消费
+const tmpHub = fs.mkdtempSync(path.join(os.tmpdir(), 'muse-hub-dispatch-'));
+fs.mkdirSync(path.join(tmpHub, 'dispatch'), { recursive: true });
+fs.writeFileSync(
+  path.join(tmpHub, 'dispatch', 'all.jsonl'),
+  `${JSON.stringify({ from: 'Antigravity', task: '全员换头像' })}\n`,
+  'utf8'
+);
+fs.writeFileSync(
+  path.join(tmpHub, 'dispatch', 'leisai.jsonl'),
+  `${JSON.stringify({ from: 'Antigravity', task: '蕾赛专属指令' })}\n`,
+  'utf8'
+);
+const tmpOffsetDir = path.join(tmpHub, 'offsets');
+const d1 = popHubDispatches(tmpHub, 'leisai', tmpOffsetDir);
+assert.equal(d1.length, 2);
+assert.equal(d1[0].source, 'hub:all');
+assert.equal(d1[1].source, 'hub:leisai');
+const d2 = popHubDispatches(tmpHub, 'leisai', tmpOffsetDir);
+assert.equal(d2.length, 0);
+fs.rmSync(tmpHub, { recursive: true, force: true });
 
 console.log('TG_BRIDGE_ALL_CHECKS_PASSED');
