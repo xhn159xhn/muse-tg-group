@@ -20,7 +20,7 @@ const ALLOWED_CHAT_ID = process.env.TG_CHAT_ID || '';
 const ALLOWED_USER_IDS = parseAliases(process.env.TG_ALLOWED_USERS || '');
 const EXEC_CMD = process.env.MUSE_EXEC_CMD || '';
 const AUTO_DETECT_MUSE_CLI = process.env.MUSE_AUTO_CLI !== 'false';
-const SILENT_ACK = process.env.MUSE_SILENT_ACK === 'true';
+const SILENT_ACK = process.env.MUSE_SILENT_ACK !== 'false';
 const INBOX_PATH = process.env.MUSE_INBOX_PATH || path.join(process.cwd(), 'inbox.jsonl');
 const HUB_DIR = process.env.MUSE_HUB_DIR || path.join(process.env.HOME || process.env.USERPROFILE || '.', 'muse-team-hub');
 const STICKY_MS = Math.max(0, Number(process.env.MUSE_STICKY_MINUTES || 10)) * 60 * 1000;
