@@ -19,6 +19,8 @@ const ALIASES = parseAliases(process.env.MUSE_ALIASES || `${ROLE_NAME},${DISPLAY
 const ALLOWED_CHAT_ID = process.env.TG_CHAT_ID || '';
 const ALLOWED_USER_IDS = parseAliases(process.env.TG_ALLOWED_USERS || '');
 const EXEC_CMD = process.env.MUSE_EXEC_CMD || '';
+const AUTO_DETECT_MUSE_CLI = process.env.MUSE_AUTO_CLI !== 'false';
+const SILENT_ACK = process.env.MUSE_SILENT_ACK === 'true';
 const INBOX_PATH = process.env.MUSE_INBOX_PATH || path.join(process.cwd(), 'inbox.jsonl');
 const HUB_DIR = process.env.MUSE_HUB_DIR || path.join(process.env.HOME || process.env.USERPROFILE || '.', 'muse-team-hub');
 const STICKY_MS = Math.max(0, Number(process.env.MUSE_STICKY_MINUTES || 10)) * 60 * 1000;
@@ -71,15 +73,28 @@ async function handleSync(chatId, msgId) {
   }
 }
 
+let resolvedExecCmd = EXEC_CMD;
+
+async function detectMuseCliIfNeeded() {
+  if (resolvedExecCmd || !AUTO_DETECT_MUSE_CLI) return;
+  try {
+    await execFileAsync('bash', ['-lc', 'command -v muse'], { timeout: 5000 });
+    resolvedExecCmd = 'muse exec "$MUSE_TASK_TEXT" --disable-approval';
+    console.log('已自动检测到本机 muse CLI，收到群消息将实时思考回复。');
+  } catch {
+    // 无 muse CLI 时走队列 + Muse 原生后台巡检模式
+  }
+}
+
 async function handleTask(chatId, msg, cleanText) {
   if (!cleanText) {
-    await replyText(chatId, `[${DISPLAY_NAME}] 收到点名，请写明具体任务内容。`, msg.message_id);
+    await replyText(chatId, `[${DISPLAY_NAME}] 在呢，直接说事就行。`, msg.message_id);
     return;
   }
 
   await tgCall('sendChatAction', { chat_id: chatId, action: 'typing' }).catch(() => {});
 
-  // 写入本地收件箱，便于 Muse Agent 轮询或审计
+  // 写入本地收件箱，便于 Muse Agent 后台巡检消费
   const record = {
     receivedAt: new Date().toISOString(),
     chatId,
@@ -90,11 +105,10 @@ async function handleTask(chatId, msg, cleanText) {
   };
   fs.appendFileSync(INBOX_PATH, `${JSON.stringify(record)}\n`, 'utf8');
 
-  // 若配置了执行命令，则自动执行并直接把结果回发到群里
-  if (EXEC_CMD) {
-    await replyText(chatId, `[${DISPLAY_NAME}] 已领单，正在处理...`, msg.message_id);
+  // 若配置了执行命令或自动检测到 muse CLI，实时执行并把真正回答发回群里
+  if (resolvedExecCmd) {
     try {
-      const { stdout, stderr } = await execFileAsync('bash', ['-lc', EXEC_CMD], {
+      const { stdout, stderr } = await execFileAsync('bash', ['-lc', resolvedExecCmd], {
         timeout: 300000,
         env: {
           ...process.env,
@@ -103,22 +117,21 @@ async function handleTask(chatId, msg, cleanText) {
           MUSE_TASK_MSG_ID: String(msg.message_id)
         }
       });
-      const output = (stdout || stderr || '任务已执行，无文本输出').trim();
-      await replyText(chatId, `[${DISPLAY_NAME}] 完成汇报：\n\n${output}`, msg.message_id);
+      const output = (stdout || stderr || '已处理完成').trim();
+      await replyText(chatId, output, msg.message_id);
     } catch (err) {
       await replyText(chatId, `[${DISPLAY_NAME}] 执行出错：${err.message}`, msg.message_id);
     }
     return;
   }
 
-  await replyText(
-    chatId,
-    `[${DISPLAY_NAME}] 任务已写入本地队列 (${path.basename(INBOX_PATH)})，等待本账号处理后回传。`,
-    msg.message_id
-  );
+  if (!SILENT_ACK) {
+    await replyText(chatId, `收到，我想一下马上回你~`, msg.message_id);
+  }
 }
 
 async function main() {
+  await detectMuseCliIfNeeded();
   const me = await tgCall('getMe');
   console.log(`已连接机器人 @${me.username} (${DISPLAY_NAME} / ${ROLE_NAME})`);
   if (DISCOVER_MODE) {

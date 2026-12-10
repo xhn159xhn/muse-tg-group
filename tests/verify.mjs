@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
   isAuthorizedMessage,
   matchTrigger,
   parseAliases,
   splitTelegramMessage
 } from '../src/router.mjs';
+import { popUnreadMessages } from '../src/tg-inbox.mjs';
 
 // 1. 白名单安全校验
 const msg = { chat: { id: -100123456 }, from: { id: 999888 }, text: '@调研 查一下' };
@@ -67,5 +71,25 @@ const chunks = splitTelegramMessage(longText, 3000);
 assert.equal(chunks.length, 2);
 assert.equal(chunks[0].length, 2500);
 assert.equal(chunks[1].length, 2500);
+
+// 4. 校验收件箱未读游标消费不重复
+const tmpInbox = path.join(os.tmpdir(), `muse-inbox-test-${Date.now()}.jsonl`);
+const tmpOffset = `${tmpInbox}.offset`;
+fs.writeFileSync(
+  tmpInbox,
+  `${JSON.stringify({ messageId: 1, task: '第一条' })}\n${JSON.stringify({ messageId: 2, task: '第二条' })}\n`,
+  'utf8'
+);
+const firstPop = popUnreadMessages(tmpInbox, tmpOffset);
+assert.equal(firstPop.length, 2);
+assert.equal(firstPop[0].task, '第一条');
+const secondPop = popUnreadMessages(tmpInbox, tmpOffset);
+assert.equal(secondPop.length, 0);
+fs.appendFileSync(tmpInbox, `${JSON.stringify({ messageId: 3, task: '第三条' })}\n`, 'utf8');
+const thirdPop = popUnreadMessages(tmpInbox, tmpOffset);
+assert.equal(thirdPop.length, 1);
+assert.equal(thirdPop[0].task, '第三条');
+fs.rmSync(tmpInbox, { force: true });
+fs.rmSync(tmpOffset, { force: true });
 
 console.log('TG_BRIDGE_ALL_CHECKS_PASSED');
