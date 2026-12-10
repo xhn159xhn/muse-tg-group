@@ -199,15 +199,42 @@ async function main() {
         saveState(state);
 
         const msg = upd.message;
-        if (!msg || !msg.text) continue;
-        if (!isAuthorizedMessage(msg, ALLOWED_CHAT_ID, ALLOWED_USER_IDS)) continue;
+        if (!msg) {
+          console.error(`[skip] update=${upd.update_id} reason=no_message`);
+          continue;
+        }
+        if (!isAuthorizedMessage(msg, ALLOWED_CHAT_ID, ALLOWED_USER_IDS)) {
+          console.error(
+            `[skip] update=${upd.update_id} reason=unauthorized chat=${msg.chat?.id} from=${msg.from?.id}`
+          );
+          continue;
+        }
+
+        const mediaType = msg.photo
+          ? 'photo'
+          : msg.document
+            ? 'document'
+            : msg.voice
+              ? 'voice'
+              : msg.video
+                ? 'video'
+                : msg.sticker
+                  ? 'sticker'
+                  : '';
+        const textContent = (msg.text || msg.caption || '').trim();
+        const effectiveText = textContent || (mediaType ? `[${mediaType}]` : '');
+
+        if (!effectiveText) {
+          console.error(`[skip] update=${upd.update_id} reason=service_or_empty msgId=${msg.message_id}`);
+          continue;
+        }
 
         const replyFromId = msg.reply_to_message?.from?.id;
         const isReplyToSelf = Boolean(replyFromId && replyFromId === me.id);
         const isReplyToOther = Boolean(replyFromId && replyFromId !== me.id && msg.reply_to_message?.from?.is_bot);
         const stickyActive = STICKY_MS > 0 && Date.now() < state.stickyUntil;
 
-        const matched = matchTrigger(msg.text, me.username, ALIASES, {
+        const matched = matchTrigger(effectiveText, me.username, ALIASES, {
           isReplyToSelf,
           isReplyToOther,
           stickyActive
@@ -221,9 +248,16 @@ async function main() {
           saveState(state);
         }
 
-        if (!matched.matched) continue;
+        if (!matched.matched) {
+          console.error(
+            `[skip] update=${upd.update_id} reason=not_matched msgId=${msg.message_id} stickyActive=${stickyActive} stickyAction=${matched.stickyAction}`
+          );
+          continue;
+        }
 
         await tgCall('sendChatAction', { chat_id: msg.chat.id, action: 'typing' }).catch(() => {});
+
+        const largestPhoto = Array.isArray(msg.photo) && msg.photo.length > 0 ? msg.photo[msg.photo.length - 1] : null;
 
         finishWithEvent('TG_INCOMING_EVENT', {
           chatId: msg.chat.id,
@@ -231,8 +265,12 @@ async function main() {
           sender: msg.from?.first_name || msg.from?.username || 'user',
           command: matched.command,
           text: matched.cleanText,
-          rawText: msg.text,
-          replyToText: msg.reply_to_message?.text || '',
+          rawText: effectiveText,
+          mediaType,
+          photoFileId: largestPhoto?.file_id || '',
+          documentFileId: msg.document?.file_id || '',
+          documentName: msg.document?.file_name || '',
+          replyToText: msg.reply_to_message?.text || msg.reply_to_message?.caption || '',
           botUsername: me.username,
           botName: me.first_name
         });

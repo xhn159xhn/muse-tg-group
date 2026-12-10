@@ -151,7 +151,8 @@ async function main() {
       for (const upd of updates) {
         offset = upd.update_id + 1;
         const msg = upd.message;
-        if (!msg || !msg.text) continue;
+        const textContent = msg ? (msg.text || msg.caption || '').trim() : '';
+        if (!msg || !textContent) continue;
 
         if (DISCOVER_MODE) {
           console.log(`发现群聊 -> TG_CHAT_ID=${msg.chat.id} | 群名=${msg.chat.title || '私聊'} | 你的用户ID=${msg.from?.id}`);
@@ -167,7 +168,7 @@ async function main() {
         const isReplyToOther = Boolean(replyFromId && replyFromId !== me.id && msg.reply_to_message?.from?.is_bot);
         const stickyActive = STICKY_MS > 0 && Date.now() < stickyUntil;
 
-        const matched = matchTrigger(msg.text, me.username, ALIASES, {
+        const matched = matchTrigger(textContent, me.username, ALIASES, {
           isReplyToSelf,
           isReplyToOther,
           stickyActive
