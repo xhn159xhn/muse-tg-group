@@ -1,11 +1,57 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
 const INBOX_PATH = process.env.MUSE_INBOX_PATH || path.join(process.cwd(), 'inbox.jsonl');
 const HUB_DIR = process.env.MUSE_HUB_DIR || path.join(process.env.HOME || process.env.USERPROFILE || '.', 'muse-team-hub');
-const AGENT_ID = (process.env.MUSE_AGENT_ID || process.env.MUSE_DISPLAY_NAME || '').trim().toLowerCase();
+const AGENT_ID = (process.env.MUSE_AGENT_ID || process.env.RELAY_AGENT_ID || process.env.MUSE_DISPLAY_NAME || '').trim().toLowerCase();
+
+function parseEnvFile(filePath) {
+  const out = {};
+  if (!filePath || !fs.existsSync(filePath)) return out;
+  try {
+    for (const raw of fs.readFileSync(filePath, 'utf8').split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line || line.startsWith('#')) continue;
+      const cleaned = line.startsWith('export ') ? line.slice(7).trim() : line;
+      const idx = cleaned.indexOf('=');
+      if (idx <= 0) continue;
+      const key = cleaned.slice(0, idx).trim();
+      let val = cleaned.slice(idx + 1).trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+        val = val.slice(1, -1);
+      }
+      out[key] = val;
+    }
+  } catch {
+    // 忽略异常
+  }
+  return out;
+}
+
+export function loadRelaySettings(extraPaths = []) {
+  const home = os.homedir();
+  const candidates = [
+    ...extraPaths,
+    path.join(home, 'muse-agent-relay', '.env.local'),
+    path.join(home, '.muse-relay.env'),
+    path.join(home, 'muse-relay.env')
+  ];
+  const merged = {};
+  for (const file of candidates) {
+    Object.assign(merged, parseEnvFile(file));
+  }
+  const pick = (key, fallback = '') => (process.env[key] || '').trim() || String(merged[key] || fallback).trim();
+  const aliasMap = { 蕾赛: 'leisai', 玛奇玛: 'mkm', 反重力: 'antigravity', agy: 'antigravity' };
+  const rawId = (pick('RELAY_AGENT_ID') || pick('MUSE_AGENT_ID') || AGENT_ID).toLowerCase();
+  return {
+    relayUrl: pick('RELAY_URL').replace(/\/+$/, ''),
+    relaySecret: pick('RELAY_SECRET'),
+    agentId: aliasMap[rawId] || rawId
+  };
+}
 
 export function popUnreadMessages(inboxPath = INBOX_PATH, offsetPath = `${inboxPath}.offset`) {
   if (!fs.existsSync(inboxPath)) {
@@ -76,7 +122,64 @@ export function popHubDispatches(hubDir, agentId, offsetDir) {
   return results;
 }
 
-const isCli = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
+export async function popRelayTasks(relayCfg, seenPath, fetchImpl = fetch) {
+  if (!relayCfg || !relayCfg.relayUrl || !relayCfg.relaySecret || !relayCfg.agentId) {
+    return [];
+  }
+
+  const stateFile = seenPath || path.join(path.dirname(INBOX_PATH), '.relay-seen.json');
+  let seenIds = [];
+  try {
+    if (fs.existsSync(stateFile)) {
+      const parsed = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+      if (Array.isArray(parsed)) seenIds = parsed;
+    }
+  } catch {
+    seenIds = [];
+  }
+  const seenSet = new Set(seenIds);
+
+  try {
+    const res = await fetchImpl(
+      `${relayCfg.relayUrl}/api/poll?agent=${encodeURIComponent(relayCfg.agentId)}`,
+      {
+        headers: { Authorization: `Bearer ${relayCfg.relaySecret}` }
+      }
+    );
+    if (!res.ok) return [];
+    const data = await res.json();
+    const tasks = Array.isArray(data.tasks) ? data.tasks : [];
+
+    const fresh = [];
+    for (const t of tasks) {
+      if (!t || !t.id || seenSet.has(t.id)) continue;
+      seenSet.add(t.id);
+      seenIds.push(t.id);
+      fresh.push({
+        source: 'relay',
+        taskId: t.id,
+        from: t.fromAgent,
+        to: t.toAgent,
+        task: t.prompt,
+        hop: Number(t.hop || 0),
+        createdAt: t.createdAt
+      });
+    }
+
+    if (fresh.length > 0) {
+      fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+      fs.writeFileSync(stateFile, JSON.stringify(seenIds.slice(-200), null, 2), 'utf8');
+    }
+    return fresh;
+  } catch {
+    return [];
+  }
+}
+
+const isCli =
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
+
 if (isCli) {
   const cmd = (process.argv[2] || 'pop').toLowerCase();
   if (cmd === 'pop') {
@@ -91,12 +194,16 @@ if (isCli) {
       }
     }
 
+    const relayCfg = loadRelaySettings();
+    const effectiveAgentId = AGENT_ID || relayCfg.agentId;
+
     const tgUnread = popUnreadMessages(INBOX_PATH, `${INBOX_PATH}.offset`).map((m) => ({
       source: 'telegram',
       ...m
     }));
-    const hubUnread = popHubDispatches(HUB_DIR, AGENT_ID);
-    const allUnread = [...tgUnread, ...hubUnread];
+    const hubUnread = popHubDispatches(HUB_DIR, effectiveAgentId);
+    const relayUnread = await popRelayTasks(relayCfg);
+    const allUnread = [...tgUnread, ...hubUnread, ...relayUnread];
 
     if (allUnread.length === 0) {
       console.log('NO_NEW_MESSAGES');

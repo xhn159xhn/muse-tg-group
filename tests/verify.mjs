@@ -8,7 +8,7 @@ import {
   parseAliases,
   splitTelegramMessage
 } from '../src/router.mjs';
-import { popHubDispatches, popUnreadMessages } from '../src/tg-inbox.mjs';
+import { popHubDispatches, popRelayTasks, popUnreadMessages } from '../src/tg-inbox.mjs';
 
 // 1. 白名单安全校验
 const msg = { chat: { id: -100123456 }, from: { id: 999888 }, text: '@调研 查一下' };
@@ -113,5 +113,26 @@ assert.equal(d1[1].source, 'hub:leisai');
 const d2 = popHubDispatches(tmpHub, 'leisai', tmpOffsetDir);
 assert.equal(d2.length, 0);
 fs.rmSync(tmpHub, { recursive: true, force: true });
+
+// 6. 校验实时中枢跨号任务拉取与去重
+const tmpSeen = path.join(os.tmpdir(), `muse-relay-seen-${Date.now()}.json`);
+const mockFetch = async () => ({
+  ok: true,
+  json: async () => ({
+    ok: true,
+    tasks: [
+      { id: 't_101', fromAgent: 'leisai', toAgent: 'mkm', prompt: '请安装某个 skill', hop: 0, createdAt: 1700000000 }
+    ]
+  })
+});
+const relayCfg = { relayUrl: 'https://example.workers.dev', relaySecret: 'test-sec', agentId: 'mkm' };
+const rPop1 = await popRelayTasks(relayCfg, tmpSeen, mockFetch);
+assert.equal(rPop1.length, 1);
+assert.equal(rPop1[0].source, 'relay');
+assert.equal(rPop1[0].taskId, 't_101');
+assert.equal(rPop1[0].from, 'leisai');
+const rPop2 = await popRelayTasks(relayCfg, tmpSeen, mockFetch);
+assert.equal(rPop2.length, 0);
+fs.rmSync(tmpSeen, { force: true });
 
 console.log('TG_BRIDGE_ALL_CHECKS_PASSED');

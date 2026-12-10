@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {
   isAuthorizedMessage,
@@ -20,6 +21,122 @@ if (!BOT_TOKEN) {
 }
 
 const API_BASE = `https://api.telegram.org/bot${BOT_TOKEN}`;
+let exiting = false;
+
+function parseEnvFile(filePath) {
+  const out = {};
+  if (!filePath || !fs.existsSync(filePath)) return out;
+  try {
+    for (const raw of fs.readFileSync(filePath, 'utf8').split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line || line.startsWith('#')) continue;
+      const cleaned = line.startsWith('export ') ? line.slice(7).trim() : line;
+      const idx = cleaned.indexOf('=');
+      if (idx <= 0) continue;
+      const key = cleaned.slice(0, idx).trim();
+      let val = cleaned.slice(idx + 1).trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+        val = val.slice(1, -1);
+      }
+      out[key] = val;
+    }
+  } catch {
+    // 忽略配置文件解析异常
+  }
+  return out;
+}
+
+function loadRelayConfig() {
+  const home = os.homedir();
+  const candidates = [
+    path.resolve(process.cwd(), '..', '多号实时中枢', '.env.local'),
+    path.join(home, '.muse-relay.env'),
+    path.join(home, 'muse-relay.env')
+  ];
+  const merged = {};
+  for (const file of candidates) {
+    Object.assign(merged, parseEnvFile(file));
+  }
+  const pick = (k, fallback = '') => (process.env[k] || '').trim() || String(merged[k] || fallback).trim();
+  return {
+    relayUrl: pick('RELAY_URL').replace(/\/+$/, ''),
+    relaySecret: pick('RELAY_SECRET'),
+    agentId: pick('RELAY_AGENT_ID', 'antigravity').toLowerCase(),
+    agentName: pick('RELAY_AGENT_NAME', 'Antigravity')
+  };
+}
+
+function finishWithEvent(prefix, payload) {
+  if (exiting) return;
+  exiting = true;
+  console.log(`${prefix}=${JSON.stringify(payload)}`);
+  process.exit(0);
+}
+
+function startRelayListener(relayCfg) {
+  if (!relayCfg.relayUrl || !relayCfg.relaySecret || typeof WebSocket === 'undefined') {
+    return;
+  }
+
+  const connect = () => {
+    if (exiting) return;
+    const wsBase = relayCfg.relayUrl.replace(/^https:/i, 'wss:').replace(/^http:/i, 'ws:');
+    const wsUrl = `${wsBase}/ws?agent=${encodeURIComponent(relayCfg.agentId)}&name=${encodeURIComponent(relayCfg.agentName)}&token=${encodeURIComponent(relayCfg.relaySecret)}`;
+
+    let pingTimer = null;
+    const ws = new WebSocket(wsUrl);
+
+    ws.addEventListener('open', () => {
+      pingTimer = setInterval(() => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'ping' }));
+        }
+      }, 25000);
+    });
+
+    ws.addEventListener('message', (event) => {
+      if (exiting) return;
+      try {
+        const msg = JSON.parse(String(event.data));
+        if (msg.type === 'task' && msg.task && msg.task.status === 'pending') {
+          if (pingTimer) clearInterval(pingTimer);
+          try {
+            ws.close();
+          } catch {
+            // 忽略关闭异常
+          }
+          finishWithEvent('RELAY_INCOMING_EVENT', {
+            taskId: msg.task.id,
+            fromAgent: msg.task.fromAgent,
+            toAgent: msg.task.toAgent,
+            prompt: msg.task.prompt,
+            hop: Number(msg.task.hop || 0),
+            createdAt: msg.task.createdAt
+          });
+        }
+      } catch {
+        // 忽略无效消息
+      }
+    });
+
+    ws.addEventListener('close', () => {
+      if (pingTimer) clearInterval(pingTimer);
+      if (!exiting) {
+        setTimeout(connect, 3000);
+      }
+    });
+
+    ws.addEventListener('error', () => {
+      try {
+        ws.close();
+      } catch {
+        // 忽略错误
+      }
+    });
+  };
+
+  connect();
+}
 
 async function tgCall(method, payload = {}) {
   const res = await fetch(`${API_BASE}/${method}`, {
@@ -54,6 +171,9 @@ function saveState(state) {
 }
 
 async function main() {
+  const relayCfg = loadRelayConfig();
+  startRelayListener(relayCfg);
+
   const me = await tgCall('getMe');
   const state = loadState();
 
@@ -66,7 +186,7 @@ async function main() {
     }
   }
 
-  while (true) {
+  while (!exiting) {
     try {
       const updates = await tgCall('getUpdates', {
         offset: state.offset,
@@ -105,7 +225,7 @@ async function main() {
 
         await tgCall('sendChatAction', { chat_id: msg.chat.id, action: 'typing' }).catch(() => {});
 
-        const event = {
+        finishWithEvent('TG_INCOMING_EVENT', {
           chatId: msg.chat.id,
           messageId: msg.message_id,
           sender: msg.from?.first_name || msg.from?.username || 'user',
@@ -115,12 +235,10 @@ async function main() {
           replyToText: msg.reply_to_message?.text || '',
           botUsername: me.username,
           botName: me.first_name
-        };
-
-        console.log('TG_INCOMING_EVENT=' + JSON.stringify(event));
-        process.exit(0);
+        });
       }
     } catch (err) {
+      if (exiting) break;
       console.error('轮询异常，3 秒后重试:', err.message);
       await new Promise((r) => setTimeout(r, 3000));
     }
