@@ -87,10 +87,8 @@ async function detectMuseCliIfNeeded() {
 }
 
 async function handleTask(chatId, msg, cleanText) {
-  if (!cleanText) {
-    await replyText(chatId, `[${DISPLAY_NAME}] 在呢，直接说事就行。`, msg.message_id);
-    return;
-  }
+  const taskPrompt =
+    cleanText || `群主在群里点名召唤了你（原文：${(msg.text || msg.caption || '@all').trim()}），请用你自己的语气自然简短回应。`;
 
   await tgCall('sendChatAction', { chat_id: chatId, action: 'typing' }).catch(() => {});
 
@@ -101,7 +99,7 @@ async function handleTask(chatId, msg, cleanText) {
     messageId: msg.message_id,
     sender: msg.from?.username || msg.from?.first_name || 'user',
     role: ROLE_NAME,
-    task: cleanText
+    task: taskPrompt
   };
   fs.appendFileSync(INBOX_PATH, `${JSON.stringify(record)}\n`, 'utf8');
 
@@ -112,7 +110,7 @@ async function handleTask(chatId, msg, cleanText) {
         timeout: 300000,
         env: {
           ...process.env,
-          MUSE_TASK_TEXT: cleanText,
+          MUSE_TASK_TEXT: taskPrompt,
           MUSE_TASK_CHAT_ID: String(chatId),
           MUSE_TASK_MSG_ID: String(msg.message_id)
         }

@@ -52,9 +52,9 @@ export function matchTrigger(text, botUsername, aliases = [], ctx = {}) {
     return { matched: false, command: null, cleanText: '', stickyAction: 'keep' };
   }
 
-  // @所有人 / @all / @全员
-  if (/(^|\s)(@所有人|@all|@全员)(\s|$)/i.test(raw)) {
-    const clean = raw.replace(/(^|\s)(@所有人|@all|@全员)(\s|$)/gi, ' ').trim();
+  // @所有人 / @全体成员 / @all / @全员
+  if (/(^|\s)(@所有人|@全体成员|@all|@全员)(\s|$)/i.test(raw)) {
+    const clean = raw.replace(/(^|\s)(@所有人|@全体成员|@all|@全员)(\s|$)/gi, ' ').trim();
     return { matched: true, command: 'task', cleanText: clean, stickyAction: 'keep' };
   }
 
