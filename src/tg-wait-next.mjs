@@ -142,7 +142,8 @@ async function tgCall(method, payload = {}) {
   const res = await fetch(`${API_BASE}/${method}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload)
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(45000)
   });
   const data = await res.json();
   if (!data.ok) {
